@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FFW Aufgabenverwaltung</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --fire: #c0392b; --dark: #2c3e50; --bg: #f4f7f6; --success: #27ae60; --warning: #f1c40f; --pending: #e67e22; }
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; display: grid; grid-template-columns: 320px 1fr 350px; height: 100vh; background: var(--bg); overflow: hidden; }
+        .column { height: 100vh; padding: 15px; box-sizing: border-box; border-right: 1px solid #ddd; display: flex; flex-direction: column; gap: 15px; }
+        .col-left { background: var(--dark); color: white; border-right: 5px solid var(--fire); }
+        .col-main { background: var(--bg); overflow-y: auto; }
+        .col-right { background: white; overflow-y: auto; }
+        .card { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 10px; position: relative; cursor: pointer; border-left: 8px solid #ccc; }
+        .card:hover { background: #f9f9f9; }
+        .mode-btn { width: 100%; padding: 12px; margin-bottom: 8px; border: none; border-radius: 5px; cursor: pointer; background: rgba(255,255,255,0.1); color: white; text-align: left; font-weight: bold; }
+        .mode-btn.active { background: var(--fire); }
+        .tag { padding: 4px 8px; border-radius: 4px; font-size: 0.75em; font-weight: bold; color: white; text-transform: uppercase; }
+        .tag-offen { background: var(--pending); } .tag-progress { background: var(--warning); color: #333; } .tag-done { background: var(--success); }
+        .prio-tag { font-size: 0.7em; padding: 2px 5px; border-radius: 3px; border: 1px solid #ccc; margin-left: 5px; }
+        .id-badge { font-size: 0.7em; color: #999; margin-right: 8px; }
+        .btn-icon { background: none; border: none; cursor: pointer; font-size: 1.3em; padding: 2px; }
+        .btn-delete { color: #e74c3c; }
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); }
+        .modal-content { background: white; margin: 5% auto; padding: 20px; width: 90%; max-width: 450px; border-radius: 10px; color: #333; }
+        input, select { width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        @media (max-width: 1000px) { body { grid-template-columns: 1fr; overflow-y: auto; height: auto; } .column { height: auto; border: none; } }
+    </style>
+</head>
+<body>
+
+<div class="column col-left">
+    <h2 style="color: var(--fire); margin-top: 0;">🚒 FFW Aufgaben</h2>
+    <button onclick="openModal()" style="background:var(--success); color:white; border:none; padding:15px; border-radius:5px; cursor:pointer; font-weight:bold; width: 100%;">+ NEUE AUFGABE</button>
+    <div id="katButtons" style="margin-top:20px;"></div>
+</div>
+
+<div class="column col-main">
+    <h2 id="viewTitle">Alle Aufgaben</h2>
+    <div id="taskListe">Lade Daten...</div>
+</div>
+
+<div class="column col-right">
+    <h2>Statistik (Aktiv)</h2>
+    <canvas id="taskChart"></canvas>
+</div>
+
+<div id="taskModal" class="modal">
+    <div class="modal-content">
+        <h3 id="modalTitle">Aufgabe erfassen</h3>
+        <input type="hidden" id="f_id">
+        <label>Bezeichnung:</label><input type="text" id="f_titel">
+        <label>Kategorie:</label><select id="f_kat"></select>
+        <label>Priorität:</label><select id="f_prio"><option value="3_Hoch">Hoch 🔥</option><option value="2_Mittel" selected>Mittel</option><option value="1_Gering">Gering</option></select>
+        <label>Verantwortlich:</label><select id="f_wer"></select>
+        <label>Status:</label><select id="f_status"><option value="Offen">Offen</option><option value="In Arbeit">In Arbeit</option><option value="Erledigt">Erledigt</option></select>
+        <label>Fällig bis:</label><input type="date" id="f_date">
+        <button onclick="saveTask()" style="width:100%; padding:14px; background:var(--fire); color:white; border:none; border-radius:5px; font-weight:bold; cursor:pointer; margin-top:10px;">Speichern</button>
+        <button onclick="closeModal()" style="width:100%; background:none; border:none; margin-top:10px; cursor:pointer; color: #666;">Abbrechen</button>
+    </div>
+</div>
+
+<script>
+    const scriptURL = 'https://script.google.com/macros/s/AKfycbzSi0QnMuBxOz6fL-OBNzsg205Z1NwEHBP8Yi0-GZCPEr2ZVgXtcBa1RnilCp3tmwqJ/exec';
+    let db = { aufgaben: [], mitglieder: [], kategorien: [] };
+    let currentFilter = "Alle";
+    let myChart = null;
+
+    async function ladeDaten() {
+        try { const res = await fetch(scriptURL); db = await res.json(); renderUI(); } catch (e) { console.error("Load Error", e); }
+    }
+
+    function renderUI() {
+        const btnCont = document.getElementById('katButtons');
+        btnCont.innerHTML = `<button class="mode-btn ${currentFilter==='Alle'?'active':''}" onclick="setFilter('Alle')">ALLE ANZEIGEN</button>`;
+        db.kategorien.forEach(k => { btnCont.innerHTML += `<button class="mode-btn ${currentFilter===k.Kategorie?'active':''}" onclick="setFilter('${k.Kategorie}')">${k.Kategorie.toUpperCase()}</button>`; });
+        
+        document.getElementById('f_kat').innerHTML = db.kategorien.map(k => `<option>${k.Kategorie}</option>`).join('');
+        document.getElementById('f_wer').innerHTML = db.mitglieder.sort((a,b) => (a.Name||"").localeCompare(b.Name||"")).map(m => `<option value="${m.Vorname} ${m.Name}">${m.Name}, ${m.Vorname}</option>`).join('');
+        
+        renderTasks();
+        updateStats();
+    }
+
+    function renderTasks() {
+        const list = document.getElementById('taskListe'); list.innerHTML = "";
+        const filtered = currentFilter === "Alle" ? db.aufgaben : db.aufgaben.filter(t => t.Kategorie === currentFilter);
+        
+        filtered.sort((a,b) => {
+            const sOrder = { "Offen": 1, "In Arbeit": 1, "Erledigt": 2 };
+            if(sOrder[a.Status] !== sOrder[b.Status]) return sOrder[a.Status] - sOrder[b.Status];
+            return (b.Priorität || "").localeCompare(a.Priorität || "");
+        });
+
+        filtered.forEach(t => {
+            const card = document.createElement('div'); card.className = "card";
+            const kat = db.kategorien.find(k => k.Kategorie === t.Kategorie);
+            card.style.borderLeftColor = kat ? kat['Farbe (Hex-Code)'] : '#ccc';
+            card.onclick = (e) => { if(!['BUTTON','A','SPAN'].includes(e.target.tagName)) editTask(t.ID); };
+            
+            card.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:start;">
+                    <div><strong>${t.Aufgabe}</strong><br><small>${t.Kategorie} | ${t.Verantwortlich}</small></div>
+                    <div style="display:flex; align-items:center; gap:5px;">
+                        <span class="id-badge">ID: ${t.ID}</span>
+                        <button onclick="event.stopPropagation(); quickStatus('${t.ID}','Erledigt')" title="Erledigt" class="btn-icon">✅</button>
+                        <button onclick="event.stopPropagation(); deleteTask('${t.ID}','${t.Aufgabe.replace(/'/g, "\\'")}')" title="Löschen" class="btn-icon btn-delete">🗑️</button>
+                    </div>
+                </div>
+                <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <span class="tag ${t.Status==='In Arbeit'?'tag-progress':(t.Status==='Erledigt'?'tag-done':'tag-offen')}">${t.Status}</span>
+                        <span class="prio-tag">${(t.Priorität||"").split('_')[1]||"Mittel"}</span>
+                    </div>
+                    <small>📅 ${t.Deadline || '---'}</small>
+                </div>`;
+            list.appendChild(card);
+        });
+    }
+
+    async function deleteTask(id, titel) {
+        if(confirm(`Aufgabe "${titel}" (ID: ${id}) wirklich löschen?`)) {
+            await fetch(scriptURL, { method: 'POST', body: JSON.stringify({ action: 'delete', id: id }) });
+            ladeDaten();
+        }
+    }
+
+    function editTask(id) {
+        const t = db.aufgaben.find(x => x.ID.toString() === id.toString());
+        if(!t) return;
+        document.getElementById('modalTitle').innerText = "Aufgabe bearbeiten (ID: " + t.ID + ")";
+        document.getElementById('f_id').value = t.ID;
+        document.getElementById('f_titel').value = t.Aufgabe;
+        document.getElementById('f_kat').value = t.Kategorie;
+        document.getElementById('f_prio').value = t.Priorität || "2_Mittel";
+        document.getElementById('f_wer').value = t.Verantwortlich;
+        document.getElementById('f_status').value = t.Status;
+        document.getElementById('f_date').value = t.Deadline ? new Date(t.Deadline).toISOString().split('T')[0] : "";
+        openModal();
+    }
+
+    async function saveTask() {
+        const id = document.getElementById('f_id').value;
+        const d = { action: id?'updateFull':'create', id:id, aufgabe:document.getElementById('f_titel').value, kategorie:document.getElementById('f_kat').value, verantwortlich:document.getElementById('f_wer').value, deadline:document.getElementById('f_date').value, priorität:document.getElementById('f_prio').value, status:document.getElementById('f_status').value };
+        if(!d.aufgabe) return alert("Titel fehlt!");
+        closeModal();
+        await fetch(scriptURL, { method: 'POST', body: JSON.stringify(d) });
+        ladeDaten();
+    }
+
+    async function quickStatus(id, s) { await fetch(scriptURL, { method: 'POST', body: JSON.stringify({ action: 'updateStatus', id: id, status: s }) }); ladeDaten(); }
+    function setFilter(f) { currentFilter = f; renderUI(); }
+    function openModal() { document.getElementById('taskModal').style.display='block'; }
+    function closeModal() { document.getElementById('taskModal').style.display='none'; document.getElementById('f_id').value=""; document.getElementById('f_titel').value=""; document.getElementById('modalTitle').innerText="Aufgabe erfassen"; }
+    
+    function updateStats() {
+        const ctx = document.getElementById('taskChart').getContext('2d');
+        if(myChart) myChart.destroy();
+        const data = db.kategorien.map(k => db.aufgaben.filter(a => a.Kategorie === k.Kategorie && a.Status !== 'Erledigt').length);
+        myChart = new Chart(ctx, { type: 'doughnut', data: { labels: db.kategorien.map(k=>k.Kategorie), datasets:[{ data: data, backgroundColor: db.kategorien.map(k=>k['Farbe (Hex-Code)']) }] }, options: { plugins: { legend: { position: 'bottom' } } } });
+    }
+    ladeDaten();
+</script>
+</body>
+</html>
